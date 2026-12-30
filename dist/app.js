@@ -4,6 +4,146 @@
  */
 
 document.addEventListener('DOMContentLoaded', () => {
+  // --- PIN ACCESS GATE ---
+  const PIN_STORAGE_KEY = 'wyn_pin_unlocked_v1';
+  const PIN_SALT = 'wyn-pin-v1:';
+  const PIN_EXPECTED_SHA256 = 'e006e104666162381213a72cd4d83da13a49cfe6862140492368d5341b4a758c';
+  const PIN_EXPECTED_FNV = '71d1e5f5';
+
+  const pinGateOverlay = document.getElementById('pinGateOverlay');
+  const pinGateCard = document.getElementById('pinGateCard');
+  const pinDotEls = Array.from(document.querySelectorAll('#pinDots .pin-dot'));
+  const pinErrorMsg = document.getElementById('pinErrorMsg');
+  const pinKeypad = document.getElementById('pinKeypad');
+  const lockSiteBtn = document.getElementById('lockSiteBtn');
+
+  let enteredPin = '';
+  let pinChecking = false;
+
+  async function verifyPinCode(pin) {
+    const input = PIN_SALT + pin;
+    if (window.crypto && window.crypto.subtle && typeof TextEncoder !== 'undefined') {
+      try {
+        const bytes = new TextEncoder().encode(input);
+        const digest = await window.crypto.subtle.digest('SHA-256', bytes);
+        const hex = Array.from(new Uint8Array(digest))
+          .map(b => b.toString(16).padStart(2, '0'))
+          .join('');
+        return hex === PIN_EXPECTED_SHA256;
+      } catch (_) {}
+    }
+    let h = 0x811c9dc5;
+    for (let i = 0; i < input.length; i++) {
+      h ^= input.charCodeAt(i);
+      h = Math.imul(h, 0x01000193) >>> 0;
+    }
+    return h.toString(16).padStart(8, '0') === PIN_EXPECTED_FNV;
+  }
+
+  function updatePinDots(isError = false) {
+    pinDotEls.forEach((dot, idx) => {
+      dot.classList.toggle('filled', idx < enteredPin.length);
+      dot.classList.toggle('error', isError);
+    });
+  }
+
+  async function handlePinDigit(digit) {
+    if (pinChecking || document.documentElement.classList.contains('pin-unlocked')) return;
+    if (enteredPin.length >= 4) return;
+    enteredPin += digit;
+    if (pinErrorMsg) pinErrorMsg.textContent = '';
+    updatePinDots(false);
+
+    if (enteredPin.length === 4) {
+      pinChecking = true;
+      const ok = await verifyPinCode(enteredPin);
+      if (ok) {
+        try { localStorage.setItem(PIN_STORAGE_KEY, 'true'); } catch (_) {}
+        if (pinGateOverlay) pinGateOverlay.classList.add('unlocking');
+        setTimeout(() => {
+          document.documentElement.classList.add('pin-unlocked');
+          if (pinGateOverlay) pinGateOverlay.classList.remove('unlocking');
+          enteredPin = '';
+          pinChecking = false;
+          updatePinDots(false);
+          if (typeof updateActiveCardVisuals === 'function') updateActiveCardVisuals();
+          if (typeof memoryMap !== 'undefined' && memoryMap) memoryMap.invalidateSize();
+        }, 260);
+      } else {
+        if (pinErrorMsg) pinErrorMsg.textContent = 'Incorrect PIN, try again';
+        updatePinDots(true);
+        if (pinGateCard) {
+          pinGateCard.classList.remove('shake');
+          void pinGateCard.offsetWidth;
+          pinGateCard.classList.add('shake');
+        }
+        setTimeout(() => {
+          enteredPin = '';
+          updatePinDots(false);
+          if (pinGateCard) pinGateCard.classList.remove('shake');
+          pinChecking = false;
+        }, 480);
+      }
+    }
+  }
+
+  function handlePinBackspace() {
+    if (pinChecking || document.documentElement.classList.contains('pin-unlocked')) return;
+    if (enteredPin.length === 0) return;
+    enteredPin = enteredPin.slice(0, -1);
+    if (pinErrorMsg) pinErrorMsg.textContent = '';
+    updatePinDots(false);
+  }
+
+  function handlePinClear() {
+    if (pinChecking || document.documentElement.classList.contains('pin-unlocked')) return;
+    enteredPin = '';
+    if (pinErrorMsg) pinErrorMsg.textContent = '';
+    updatePinDots(false);
+  }
+
+  if (pinKeypad) {
+    pinKeypad.addEventListener('click', (e) => {
+      const btn = e.target.closest('button');
+      if (!btn) return;
+      if (btn.dataset.pinDigit !== undefined) {
+        handlePinDigit(btn.dataset.pinDigit);
+      } else if (btn.dataset.pinAction === 'backspace') {
+        handlePinBackspace();
+      } else if (btn.dataset.pinAction === 'clear') {
+        handlePinClear();
+      }
+    });
+  }
+
+  window.addEventListener('keydown', (e) => {
+    if (document.documentElement.classList.contains('pin-unlocked')) return;
+    if (/^[0-9]$/.test(e.key)) {
+      e.preventDefault();
+      handlePinDigit(e.key);
+    } else if (e.key === 'Backspace') {
+      e.preventDefault();
+      handlePinBackspace();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      handlePinClear();
+    }
+  });
+
+  if (lockSiteBtn) {
+    lockSiteBtn.addEventListener('click', () => {
+      try { localStorage.removeItem(PIN_STORAGE_KEY); } catch (_) {}
+      if (typeof closeLightbox === 'function') closeLightbox();
+      if (typeof closeGallery === 'function') closeGallery();
+      enteredPin = '';
+      pinChecking = false;
+      if (pinErrorMsg) pinErrorMsg.textContent = '';
+      updatePinDots(false);
+      document.documentElement.classList.remove('pin-unlocked');
+      if (window.lucide) window.lucide.createIcons();
+    });
+  }
+
   const data = window.WYN_DATA || { past_dates: [], bucket_list: [], favorites: [] };
   const trips = (data.past_dates || []).filter(t => !t.title.toLowerCase().includes('pap sayang aku'));
   
@@ -517,6 +657,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Keyboard Arrow navigation for Timeline
     window.addEventListener('keydown', (e) => {
+      if (!document.documentElement.classList.contains('pin-unlocked')) return;
       const activeTimelineView = document.querySelector('#timelineView.active');
       if (!activeTimelineView) return;
       if (document.querySelector('.custom-modal-backdrop.open, .lightbox-modal-backdrop.open')) return;

@@ -22,12 +22,65 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 
-  <link rel="stylesheet" href="style.css?v=4">
+  <!-- Early theme & PIN lock state (prevents flash of unlocked content) -->
+  <script>
+    (function () {
+      try {
+        var savedTheme = localStorage.getItem('wyn_theme') || 'dark';
+        document.documentElement.setAttribute('data-theme', savedTheme);
+        if (localStorage.getItem('wyn_pin_unlocked_v1') === 'true') {
+          document.documentElement.classList.add('pin-unlocked');
+        }
+      } catch (_) {}
+    })();
+  </script>
+
+  <link rel="stylesheet" href="style.css?v=5">
 </head>
 <body>
-  <!-- Floating Theme Switcher Button -->
+  <!-- PIN Access Lock Screen -->
+  <div id="pinGateOverlay" class="pin-gate-overlay" role="dialog" aria-modal="true" aria-labelledby="pinGateTitle">
+    <div id="pinGateCard" class="pin-gate-card">
+      <div class="pin-gate-icon">
+        <i data-lucide="lock" style="width: 24px; height: 24px; color: #ec4899;"></i>
+      </div>
+      <h1 id="pinGateTitle" class="pin-gate-title">Our Adventure Book</h1>
+      <p class="pin-gate-subtitle">Enter our 4-digit PIN to unlock</p>
+
+      <div id="pinDots" class="pin-dots" aria-label="PIN progress">
+        <span class="pin-dot"></span>
+        <span class="pin-dot"></span>
+        <span class="pin-dot"></span>
+        <span class="pin-dot"></span>
+      </div>
+
+      <div id="pinErrorMsg" class="pin-error-msg" aria-live="polite"></div>
+
+      <div class="pin-keypad" id="pinKeypad">
+        <button type="button" class="pin-key" data-pin-digit="1">1</button>
+        <button type="button" class="pin-key" data-pin-digit="2">2</button>
+        <button type="button" class="pin-key" data-pin-digit="3">3</button>
+        <button type="button" class="pin-key" data-pin-digit="4">4</button>
+        <button type="button" class="pin-key" data-pin-digit="5">5</button>
+        <button type="button" class="pin-key" data-pin-digit="6">6</button>
+        <button type="button" class="pin-key" data-pin-digit="7">7</button>
+        <button type="button" class="pin-key" data-pin-digit="8">8</button>
+        <button type="button" class="pin-key" data-pin-digit="9">9</button>
+        <button type="button" class="pin-key pin-key-action" data-pin-action="clear">Clear</button>
+        <button type="button" class="pin-key" data-pin-digit="0">0</button>
+        <button type="button" class="pin-key pin-key-action" data-pin-action="backspace" aria-label="Backspace">
+          <i data-lucide="delete" style="width: 18px; height: 18px;"></i>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Floating Theme Switcher & Lock Buttons -->
   <div class="theme-switcher-box">
-    <button id="themeToggle" class="theme-switcher-btn" aria-label="Toggle Theme">
+    <button id="lockSiteBtn" class="theme-switcher-btn" aria-label="Lock Adventure Book" title="Lock site">
+      <i data-lucide="lock" style="width: 17px; height: 17px;"></i>
+    </button>
+    <button id="themeToggle" class="theme-switcher-btn" aria-label="Toggle Theme" title="Toggle Theme">
       <i data-lucide="sun" id="themeIcon" style="width: 18px; height: 18px;"></i>
     </button>
   </div>
@@ -293,7 +346,7 @@
   <div id="toastNotification" class="toast-notification"></div>
 
   <!-- Embedded Data & Client Application -->
-  <script src="data.js?v=4"></script>
-  <script src="app.js?v=4"></script>
+  <script src="data.js?v=5"></script>
+  <script src="app.js?v=5"></script>
 </body>
 </html>
