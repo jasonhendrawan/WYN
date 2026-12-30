@@ -402,10 +402,14 @@ for folder in subfolders:
         if gps_stops:
             gps_stops.sort(key=lambda x: x[0])
             center_loc = gps_stops[0][1]
-            for s_idx, (st_time, st_coord) in enumerate(gps_stops):
+            for st_time, st_coord in gps_stops:
+                if path_coords:
+                    prev = path_coords[-1]
+                    if abs(st_coord[0] - prev[0]) < 0.0015 and abs(st_coord[1] - prev[1]) < 0.0015:
+                        continue
                 time_only = st_time.split(' ')[1][:5] if ' ' in st_time else "12:00"
                 timeline_stops.append({
-                    "name": f"Stop #{s_idx+1}",
+                    "name": f"Stop #{len(timeline_stops)+1}",
                     "time": time_only,
                     "coords": st_coord
                 })

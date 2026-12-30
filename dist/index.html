@@ -18,7 +18,11 @@
   <!-- Lucide Icons -->
   <script src="https://unpkg.com/lucide@latest"></script>
 
-  <link rel="stylesheet" href="style.css?v=3">
+  <!-- Leaflet Interactive Map -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+  <link rel="stylesheet" href="style.css?v=4">
 </head>
 <body>
   <!-- Floating Theme Switcher Button -->
@@ -131,8 +135,18 @@
           <h2 class="section-title" style="font-size: 1.8rem; margin-bottom: 0.25rem;">Interactive Memory Map</h2>
           <p style="color: var(--text-muted); font-size: 0.95rem;">Our adventure map</p>
         </div>
-        <div style="width: 100%; max-width: 1000px; margin: 0 auto;">
-          <iframe id="mapIframe" style="width: 100%; height: 550px; border: 1px solid rgba(168, 85, 247, 0.3); border-radius: 20px; box-shadow: 0 15px 45px rgba(0,0,0,0.5);"></iframe>
+        <div id="memoryMapWrapper" class="memory-map-wrapper">
+          <div id="memoryMap" class="memory-map-canvas"></div>
+          <div class="journey-panel">
+            <button id="mapBackAllBtn" class="j-btn j-btn-back" style="display: none;" title="Return to All Adventures Overview">
+              ⬅️ All Trips
+            </button>
+            <button id="mapPlayBtn" class="j-btn" title="Play animated adventure route">
+              <span id="mapPlayIcon">▶</span> <span id="mapPlayLabel">Play</span>
+            </button>
+            <button id="mapSpeedBtn" class="j-btn" title="Toggle animation speed">1x</button>
+            <span id="mapJourneyStatus" class="j-status-text">📍 Adventures</span>
+          </div>
         </div>
       </section>
 
@@ -202,19 +216,21 @@
     <div class="lightbox-card">
       <div class="lightbox-top-bar">
         <div class="lightbox-zoom-toolbar">
-          <button id="lightboxZoomInBtn" class="lightbox-tool-btn" title="Zoom In (+)">
-            <i data-lucide="zoom-in" style="width: 17px; height: 17px;"></i>
-          </button>
-          <button id="lightboxZoomOutBtn" class="lightbox-tool-btn" title="Zoom Out (-)">
-            <i data-lucide="zoom-out" style="width: 17px; height: 17px;"></i>
-          </button>
-          <span id="lightboxZoomBadge" class="lightbox-zoom-badge">100%</span>
-          <button id="lightboxResetBtn" class="lightbox-tool-btn" title="Reset Zoom">
-            <i data-lucide="rotate-ccw" style="width: 15px; height: 15px;"></i>
-          </button>
-          <button id="lightboxRotateBtn" class="lightbox-tool-btn" title="Rotate 90°">
-            <i data-lucide="rotate-cw" style="width: 15px; height: 15px;"></i>
-          </button>
+          <div id="lightboxImageTools" style="display: flex; align-items: center; gap: 4px;">
+            <button id="lightboxZoomInBtn" class="lightbox-tool-btn" title="Zoom In (+)">
+              <i data-lucide="zoom-in" style="width: 17px; height: 17px;"></i>
+            </button>
+            <button id="lightboxZoomOutBtn" class="lightbox-tool-btn" title="Zoom Out (-)">
+              <i data-lucide="zoom-out" style="width: 17px; height: 17px;"></i>
+            </button>
+            <span id="lightboxZoomBadge" class="lightbox-zoom-badge">100%</span>
+            <button id="lightboxResetBtn" class="lightbox-tool-btn" title="Reset Zoom">
+              <i data-lucide="rotate-ccw" style="width: 15px; height: 15px;"></i>
+            </button>
+            <button id="lightboxRotateBtn" class="lightbox-tool-btn" title="Rotate 90°">
+              <i data-lucide="rotate-cw" style="width: 15px; height: 15px;"></i>
+            </button>
+          </div>
           <button id="lightboxSetCoverBtn" class="lightbox-set-cover-btn" title="Set as Date Cover">
             <i data-lucide="sparkles" style="width: 14px; height: 14px;"></i>
             <span>Set Cover</span>
@@ -225,7 +241,13 @@
         </button>
       </div>
       <div class="lightbox-media-viewport" id="lightboxViewport">
+        <button id="lightboxPrevBtn" class="lightbox-nav-btn lightbox-prev-btn" aria-label="Previous" style="display: none;">
+          <i data-lucide="chevron-left" style="width: 24px; height: 24px;"></i>
+        </button>
         <div class="lightbox-media-center" id="lightboxMediaBox"></div>
+        <button id="lightboxNextBtn" class="lightbox-nav-btn lightbox-next-btn" aria-label="Next" style="display: none;">
+          <i data-lucide="chevron-right" style="width: 24px; height: 24px;"></i>
+        </button>
       </div>
     </div>
   </div>
@@ -271,7 +293,7 @@
   <div id="toastNotification" class="toast-notification"></div>
 
   <!-- Embedded Data & Client Application -->
-  <script src="data.js?v=3"></script>
-  <script src="app.js?v=3"></script>
+  <script src="data.js?v=4"></script>
+  <script src="app.js?v=4"></script>
 </body>
 </html>

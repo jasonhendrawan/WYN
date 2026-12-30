@@ -7,13 +7,54 @@ document.addEventListener('DOMContentLoaded', () => {
   const data = window.WYN_DATA || { past_dates: [], bucket_list: [], favorites: [] };
   const trips = (data.past_dates || []).filter(t => !t.title.toLowerCase().includes('pap sayang aku'));
   
+  // Safe HTML escaping helper
+  function escapeHtml(str) {
+    return String(str == null ? '' : str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  // Video detection helper (.mp4, .mov, .webm, .m4v)
+  function isVideoMedia(itemOrUrl) {
+    if (!itemOrUrl) return false;
+    if (typeof itemOrUrl === 'object') {
+      if (itemOrUrl.type === 'video') return true;
+      itemOrUrl = itemOrUrl.url || '';
+    }
+    const clean = String(itemOrUrl).split('?')[0].toLowerCase();
+    return clean.endsWith('.mp4') || clean.endsWith('.mov') || clean.endsWith('.webm') || clean.endsWith('.m4v');
+  }
+
+  // Return a safe image thumbnail path (maps video paths to _thumb.jpg)
+  function getMediaThumbUrl(url, thumb) {
+    const raw = thumb || url || '';
+    if (!raw) return '';
+    let clean = resolveUrl(raw);
+    if (isVideoMedia(clean)) {
+      const id = extractGDriveId(url) || extractGDriveId(clean);
+      if (id) clean = `gdrive_cache/${id}_thumb.jpg`;
+    }
+    return clean;
+  }
+
   // Date Helpers for Chronological Sorting & Date Picker
   function parseDateToTimestamp(dateStr) {
     if (!dateStr) return 0;
-    const d = new Date(dateStr);
-    if (!isNaN(d.getTime())) return d.getTime();
+    const str = String(dateStr).trim();
 
-    const parts = dateStr.match(/^(\d{1,2})[\/\-\s](\d{1,2}|[a-zA-Z]+)[\/\-\s](\d{4})/);
+    // Parse YYYY-MM-DD (or YYYY:MM:DD) in local time to avoid UTC timezone shift
+    const isoMatch = str.match(/^(\d{4})[-:](\d{2})[-:](\d{2})/);
+    if (isoMatch) {
+      const y = parseInt(isoMatch[1], 10);
+      const m = parseInt(isoMatch[2], 10) - 1;
+      const day = parseInt(isoMatch[3], 10);
+      return new Date(y, m, day).getTime();
+    }
+
+    const parts = str.match(/^(\d{1,2})[\/\-\s](\d{1,2}|[a-zA-Z]+)[\/\-\s](\d{4})/);
     if (parts) {
       const day = parseInt(parts[1], 10);
       let month = parts[2];
@@ -30,6 +71,9 @@ document.addEventListener('DOMContentLoaded', () => {
       }
       return new Date(year, month, day).getTime();
     }
+
+    const d = new Date(str);
+    if (!isNaN(d.getTime())) return d.getTime();
     return 0;
   }
 
@@ -194,6 +238,9 @@ document.addEventListener('DOMContentLoaded', () => {
         if (galleryModal && galleryModal.classList.contains('open') && currentEditingTrip) {
           openGalleryModal(currentEditingTrip);
         }
+        if (mapInitialized && !mapIsPlaying) {
+          renderMap(true);
+        }
         updateLightboxCoverBtnState();
       }
       if (tripsChanged || favsChanged) {
@@ -224,7 +271,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!url) return '';
     const match = url.match(/(?:\/d\/|[?&]id=|\/gdrive_cache\/|^gdrive_cache\/|^)([a-zA-Z0-9_-]{20,})/);
     if (match) {
-      return match[1].replace(/_thumb$/, '').replace(/\.(jpg|jpeg|png|mp4)$/, '');
+      return match[1].replace(/_thumb$/, '').replace(/\.(jpg|jpeg|png|mp4|mov|webm|m4v)$/i, '');
     }
     return '';
   }
@@ -496,18 +543,20 @@ document.addEventListener('DOMContentLoaded', () => {
       const col = document.createElement('div');
       col.className = 'timeline-column';
 
-      const isVideo = trip.image_path && (trip.image_path.toLowerCase().endsWith('.mp4') || trip.image_path.toLowerCase().endsWith('.mov'));
+      const isVideo = isVideoMedia(trip.image_path);
       const coverGdriveId = extractGDriveId(trip.image_path);
       const coverPoster = coverGdriveId ? `gdrive_cache/${coverGdriveId}_thumb.jpg` : '';
       const mediaCoverHD = getCoverHDUrl(trip.image_path);
       const mediaCount = trip.images ? trip.images.length : 0;
+      const safeTitle = escapeHtml(trip.title);
+      const safeDate = escapeHtml(trip.date);
 
       const cardHtml = `
-        <div class="glass-trip-card" data-trip-id="${trip.id}">
+        <div class="glass-trip-card" data-trip-id="${escapeHtml(trip.id)}">
           <div class="trip-card-cover">
             ${isVideo ?
-              `<video src="${resolveUrl(trip.image_path)}" ${coverPoster ? `poster="${coverPoster}"` : ''} autoplay loop muted playsinline webkit-playsinline preload="auto" style="width:100%; height:100%; object-fit:cover;"></video>` :
-              `<img src="${mediaCoverHD}" alt="${trip.title}" loading="lazy" onerror="if(this.src!=='${coverPoster}'&&'${coverPoster}')this.src='${coverPoster}';" />`
+              `<video src="${resolveUrl(trip.image_path)}" ${coverPoster ? `poster="${coverPoster}"` : ''} autoplay loop muted playsinline webkit-playsinline preload="metadata" style="width:100%; height:100%; object-fit:cover;"></video>` :
+              `<img src="${mediaCoverHD}" alt="${safeTitle}" loading="lazy" onerror="if(this.src!=='${coverPoster}'&&'${coverPoster}')this.src='${coverPoster}';" />`
             }
             <div class="trip-media-count-badge">
               <i data-lucide="image" style="width: 12px; height: 12px;"></i>
@@ -515,8 +564,8 @@ document.addEventListener('DOMContentLoaded', () => {
             </div>
           </div>
           <div class="trip-card-info">
-            <span class="trip-badge-date">${trip.date}</span>
-            <div class="trip-card-title">${trip.title}</div>
+            <span class="trip-badge-date">${safeDate}</span>
+            <div class="trip-card-title">${safeTitle}</div>
           </div>
         </div>
       `;
@@ -599,14 +648,15 @@ document.addEventListener('DOMContentLoaded', () => {
         const cleanU = resolveUrl(u);
 
         if (favSet.has(u) || favSet.has(cleanU)) {
-          const isVid = (typeof img === 'object' && img.type === 'video') || u.toLowerCase().endsWith('.mp4');
+          const isVid = isVideoMedia(img);
           favList.push({
             url: u,
             thumbUrl: thumb,
+            trip: trip,
             tripTitle: trip.title,
             tripDate: trip.date,
             dateTaken: typeof img === 'object' ? img.date_taken : '',
-            type: isVid ? 'video' : 'photo',
+            type: isVid ? 'video' : 'image',
             isVideo: isVid
           });
         }
@@ -655,14 +705,17 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     }
 
-    filteredList.forEach(item => {
+    filteredList.forEach((item, idx) => {
       const card = document.createElement('div');
       card.className = 'polaroid-highlight-card';
-      const cleanThumb = resolveUrl(item.thumbUrl || item.url);
+      const cleanThumb = getMediaThumbUrl(item.url, item.thumbUrl);
+      const gdriveId = extractGDriveId(item.url);
+      const fallbackThumb = gdriveId ? `https://drive.google.com/thumbnail?id=${gdriveId}&sz=w800` : getFullHDUrl(item.url);
+      const safeTitle = escapeHtml(item.tripTitle);
 
       card.innerHTML = `
         <div class="polaroid-media-box">
-          <img src="${cleanThumb}" alt="${item.tripTitle}" loading="lazy" onerror="this.src='${getFullHDUrl(item.url)}'" />
+          <img src="${cleanThumb}" alt="${safeTitle}" loading="lazy" onerror="if(this.src!=='${fallbackThumb}')this.src='${fallbackThumb}';" />
           ${item.isVideo ? `
             <div style="position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,0.25);">
               <div style="background: rgba(15, 12, 30, 0.75); backdrop-filter: blur(6px); border-radius: 50%; width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; border: 1.5px solid #fff; box-shadow: 0 4px 15px rgba(0,0,0,0.5);">
@@ -675,10 +728,10 @@ document.addEventListener('DOMContentLoaded', () => {
           </button>
         </div>
         <div class="polaroid-info-bar">
-          <div class="polaroid-title">${item.tripTitle}</div>
+          <div class="polaroid-title">${safeTitle}</div>
           <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px;">
-            <span class="trip-badge-date" style="font-size: 0.72rem;">${formatDisplayDate(item.tripDate)}</span>
-            ${item.dateTaken ? `<span style="font-size: 0.7rem; color: var(--text-muted);">${formatExifDateDisplay(item.dateTaken)}</span>` : ''}
+            <span class="trip-badge-date" style="font-size: 0.72rem;">${escapeHtml(formatDisplayDate(item.tripDate))}</span>
+            ${item.dateTaken ? `<span style="font-size: 0.7rem; color: var(--text-muted);">${escapeHtml(formatExifDateDisplay(item.dateTaken))}</span>` : ''}
           </div>
         </div>
       `;
@@ -686,7 +739,7 @@ document.addEventListener('DOMContentLoaded', () => {
       // Click card to open fullscreen lightbox
       card.addEventListener('click', (e) => {
         if (!e.target.closest('.heart-unfav-btn')) {
-          openLightbox(item.url, item.isVideo ? 'video' : 'image');
+          openLightbox(item.url, item.isVideo ? 'video' : 'image', item.thumbUrl, item.trip, filteredList, idx);
         }
       });
 
@@ -709,583 +762,491 @@ document.addEventListener('DOMContentLoaded', () => {
     if (window.lucide) window.lucide.createIcons();
   }
 
-  // 6. Interactive Leaflet Map & Google Timeline Visualizer
-  function renderMap() {
-    const iframe = document.getElementById('mapIframe');
-    if (!iframe) return;
+  // 6. Native Interactive Leaflet Memory Map & Journey Visualizer
+  let memoryMap = null;
+  let activeBaseLayer = null;
+  let mapMarkers = [];
+  let mapDayStopMarkers = [];
+  let mapPathPolylines = [];
+  let mapMovingMarker = null;
+  let mapCurrentMode = 'all'; // 'all' | 'day'
+  let mapSelectedDayIndex = 0;
+  let mapLocations = [];
+  let mapIsPlaying = false;
+  let mapPlayIndex = 0;
+  let mapSpeedMultiplier = 1;
+  let mapPlayTimer = null;
+  let mapFlyTimer = null;
+  let mapAutoReturnTimer = null;
+  let mapInitialized = false;
 
-    let points = [];
-    // Ensure points are strictly chronological
-    const sortedTrips = [...trips].sort((a, b) => parseDateToTimestamp(a.date) - parseDateToTimestamp(b.date));
+  const mapBackAllBtn = document.getElementById('mapBackAllBtn');
+  const mapPlayBtn = document.getElementById('mapPlayBtn');
+  const mapPlayIcon = document.getElementById('mapPlayIcon');
+  const mapPlayLabel = document.getElementById('mapPlayLabel');
+  const mapSpeedBtn = document.getElementById('mapSpeedBtn');
+  const mapStatusText = document.getElementById('mapJourneyStatus');
 
-    sortedTrips.forEach(trip => {
-      if (trip.location && Array.isArray(trip.location) && trip.location.length === 2) {
-        points.push({
-          id: trip.id,
-          title: trip.title,
-          date: trip.date,
-          lat: trip.location[0],
-          lng: trip.location[1],
-          image: trip.image_path || '',
-          count: trip.images ? trip.images.length : 0,
-          stops: trip.timeline_stops || [],
-          path: trip.timeline_path || []
+  function buildBasemapLayer(isLight) {
+    if (isLight) {
+      return L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
+        attribution: 'Tiles &copy; Esri',
+        maxNativeZoom: 18,
+        maxZoom: 19
+      });
+    }
+    return L.layerGroup([
+      L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
+        attribution: 'Tiles &copy; Esri',
+        maxNativeZoom: 16,
+        maxZoom: 19
+      }),
+      L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}', {
+        maxNativeZoom: 16,
+        maxZoom: 19
+      })
+    ]);
+  }
+
+  function updateMapTheme() {
+    if (!memoryMap) return;
+    if (activeBaseLayer) {
+      memoryMap.removeLayer(activeBaseLayer);
+      activeBaseLayer = null;
+    }
+    activeBaseLayer = buildBasemapLayer(theme === 'light');
+    activeBaseLayer.addTo(memoryMap);
+    // Keep tile layers behind overlays/markers
+    if (typeof activeBaseLayer.bringToBack === 'function') {
+      activeBaseLayer.bringToBack();
+    } else if (typeof activeBaseLayer.eachLayer === 'function') {
+      activeBaseLayer.eachLayer((l) => {
+        if (typeof l.bringToBack === 'function') l.bringToBack();
+      });
+    }
+  }
+
+  function createNumberedPin(num) {
+    return L.divIcon({
+      className: 'leaflet-custom-marker',
+      html: `<div class="custom-pin-container">
+              <div class="pin-pulse"></div>
+              <div class="pin-teardrop">
+                <div class="pin-inner-number">${num}</div>
+              </div>
+            </div>`,
+      iconSize: [38, 48],
+      iconAnchor: [19, 44],
+      popupAnchor: [0, -42]
+    });
+  }
+
+  function createStopIcon(sidx) {
+    return L.divIcon({
+      className: 'stop-numbered-marker',
+      html: `<div class="stop-dot-number">${sidx + 1}</div>`,
+      iconSize: [20, 20],
+      iconAnchor: [10, 10],
+      popupAnchor: [0, -10]
+    });
+  }
+
+  function createTravelerIcon() {
+    return L.divIcon({
+      className: 'traveler-marker',
+      html: '<div class="traveling-avatar">🚘</div>',
+      iconSize: [28, 28],
+      iconAnchor: [14, 14]
+    });
+  }
+
+  function clearAllMapTimers() {
+    if (mapPlayTimer) { clearTimeout(mapPlayTimer); mapPlayTimer = null; }
+    if (mapFlyTimer) { clearTimeout(mapFlyTimer); mapFlyTimer = null; }
+    if (mapAutoReturnTimer) { clearTimeout(mapAutoReturnTimer); mapAutoReturnTimer = null; }
+  }
+
+  function clearMapLayers() {
+    if (!memoryMap) return;
+    mapMarkers.forEach(m => memoryMap.removeLayer(m));
+    mapDayStopMarkers.forEach(m => memoryMap.removeLayer(m));
+    mapPathPolylines.forEach(p => memoryMap.removeLayer(p));
+    mapMarkers = [];
+    mapDayStopMarkers = [];
+    mapPathPolylines = [];
+    if (mapMovingMarker) {
+      memoryMap.removeLayer(mapMovingMarker);
+      mapMovingMarker = null;
+    }
+  }
+
+  function resetMapPlayButton() {
+    mapIsPlaying = false;
+    mapPlayIndex = 0;
+    clearAllMapTimers();
+    if (mapPlayIcon) mapPlayIcon.textContent = '▶';
+    if (mapPlayLabel) mapPlayLabel.textContent = 'Play';
+    if (mapPlayBtn) mapPlayBtn.classList.remove('active');
+  }
+
+  function stopMapJourney() {
+    mapIsPlaying = false;
+    clearAllMapTimers();
+    const targetList = mapCurrentMode === 'all' ? mapMarkers : (mapDayStopMarkers.length > 0 ? mapDayStopMarkers : mapMarkers);
+    if (mapPlayIndex >= targetList.length && targetList.length > 0) {
+      if (mapPlayIcon) mapPlayIcon.textContent = '🔁';
+      if (mapPlayLabel) mapPlayLabel.textContent = 'Replay';
+    } else {
+      if (mapPlayIcon) mapPlayIcon.textContent = '▶';
+      if (mapPlayLabel) mapPlayLabel.textContent = 'Play';
+    }
+    if (mapPlayBtn) mapPlayBtn.classList.remove('active');
+  }
+
+  // Spread overlapping pins (e.g. fallback Jakarta coordinates) evenly on a small ring
+  function computeSpreadCoords(locations) {
+    const spread = locations.map(l => [l.lat, l.lng]);
+    const visited = new Set();
+    const threshold = 0.002;
+    const ringRadius = 0.0045;
+
+    for (let i = 0; i < locations.length; i++) {
+      if (visited.has(i)) continue;
+      const cluster = [i];
+      visited.add(i);
+      for (let j = i + 1; j < locations.length; j++) {
+        if (visited.has(j)) continue;
+        if (Math.abs(locations[i].lat - locations[j].lat) < threshold &&
+            Math.abs(locations[i].lng - locations[j].lng) < threshold) {
+          cluster.push(j);
+          visited.add(j);
+        }
+      }
+      if (cluster.length > 1) {
+        const centerLat = cluster.reduce((sum, idx) => sum + locations[idx].lat, 0) / cluster.length;
+        const centerLng = cluster.reduce((sum, idx) => sum + locations[idx].lng, 0) / cluster.length;
+        cluster.forEach((locIdx, k) => {
+          const angle = (2 * Math.PI * k) / cluster.length - Math.PI / 2;
+          spread[locIdx] = [
+            centerLat + Math.sin(angle) * ringRadius,
+            centerLng + Math.cos(angle) * ringRadius
+          ];
         });
+      }
+    }
+    return spread;
+  }
+
+  // Collapse consecutive generic "Stop #N" pins within ~150m
+  function collapseGenericStops(stops) {
+    if (!Array.isArray(stops) || stops.length <= 1) return stops || [];
+    const result = [];
+    for (const st of stops) {
+      if (!st || !Array.isArray(st.coords) || st.coords.length !== 2) continue;
+      const isGeneric = !st.name || /^Stop #\d+$/i.test(String(st.name).trim());
+      if (isGeneric && result.length > 0) {
+        const prev = result[result.length - 1];
+        if (Math.abs(st.coords[0] - prev.coords[0]) < 0.0015 &&
+            Math.abs(st.coords[1] - prev.coords[1]) < 0.0015) {
+          continue;
+        }
+      }
+      result.push(st);
+    }
+    return result;
+  }
+
+  function buildPopupHtml(loc, displayIndex, includeRouteBtn) {
+    const thumbUrl = getMediaThumbUrl(loc.image);
+    const gdriveId = extractGDriveId(loc.image);
+    const fallbackThumb = gdriveId ? `https://drive.google.com/thumbnail?id=${gdriveId}&sz=w800` : '';
+    const safeTitle = escapeHtml(loc.title);
+    const safeDate = escapeHtml(loc.date);
+    const stopsCount = loc.cleanStops.length > 0 ? loc.cleanStops.length : 1;
+
+    const mediaHtml = thumbUrl ? `
+      <img src="${escapeHtml(thumbUrl)}" alt="${safeTitle}" class="map-popup-thumb"
+        onerror="if('${fallbackThumb}' && this.src!=='${fallbackThumb}'){this.src='${fallbackThumb}';}else{this.style.display='none';}" />
+    ` : '';
+
+    const routeBtnHtml = includeRouteBtn
+      ? `<button type="button" class="map-popup-btn" data-map-action="play-day" data-day-index="${displayIndex}">▶ Play Day Route (${stopsCount} ${stopsCount === 1 ? 'stop' : 'stops'})</button>`
+      : '';
+
+    return `
+      <div class="map-popup-card">
+        ${mediaHtml}
+        <strong class="map-popup-title">${displayIndex + 1}. ${safeTitle}</strong>
+        <span class="map-popup-date">${safeDate}</span>
+        <div class="map-popup-meta">${loc.count ? `${loc.count} memories captured 📸` : 'Visited Spot 📍'}</div>
+        <div class="map-popup-actions">
+          ${routeBtnHtml}
+          <button type="button" class="map-popup-btn map-popup-btn-secondary" data-map-action="open-photos" data-day-index="${displayIndex}">📸 Photos</button>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderAllTripsView() {
+    if (!memoryMap) return;
+    stopMapJourney();
+    mapCurrentMode = 'all';
+    clearMapLayers();
+    resetMapPlayButton();
+    if (mapBackAllBtn) mapBackAllBtn.style.display = 'none';
+
+    const spreadCoords = computeSpreadCoords(mapLocations);
+    const bounds = [];
+
+    mapLocations.forEach((loc, index) => {
+      const latlng = spreadCoords[index];
+      bounds.push(latlng);
+
+      const marker = L.marker(latlng, { icon: createNumberedPin(index + 1) })
+        .addTo(memoryMap)
+        .bindPopup(buildPopupHtml(loc, index, true), { maxWidth: 260 });
+      marker._locData = loc;
+      marker._index = index;
+      mapMarkers.push(marker);
+    });
+
+    if (bounds.length > 0) {
+      memoryMap.fitBounds(bounds, { padding: [55, 55], maxZoom: 14 });
+    }
+    if (mapStatusText) {
+      mapStatusText.textContent = `📍 ${mapLocations.length} Adventures`;
+    }
+  }
+
+  function renderDayRouteView(dayIdx, autoPlay = false) {
+    if (!memoryMap) return;
+    stopMapJourney();
+    mapCurrentMode = 'day';
+    mapSelectedDayIndex = dayIdx;
+    clearMapLayers();
+    resetMapPlayButton();
+    if (mapBackAllBtn) mapBackAllBtn.style.display = 'inline-flex';
+
+    const loc = mapLocations[dayIdx];
+    if (!loc) return;
+
+    const bounds = [];
+
+    if (loc.lat && loc.lng) {
+      bounds.push([loc.lat, loc.lng]);
+      const marker = L.marker([loc.lat, loc.lng], { icon: createNumberedPin(dayIdx + 1) })
+        .addTo(memoryMap)
+        .bindPopup(buildPopupHtml(loc, dayIdx, false), { maxWidth: 260 });
+      marker._locData = loc;
+      mapMarkers.push(marker);
+    }
+
+    const stops = loc.cleanStops;
+    stops.forEach((st, sidx) => {
+      if (st.coords) {
+        bounds.push(st.coords);
+        const stopName = escapeHtml(st.name || `Stop #${sidx + 1}`);
+        const stopTime = escapeHtml(st.time || loc.date);
+        const sMarker = L.marker(st.coords, { icon: createStopIcon(sidx) })
+          .addTo(memoryMap)
+          .bindPopup(
+            `<div class="map-popup-card" style="min-width:140px;">
+              <strong class="map-popup-title" style="font-size:12px;">${sidx + 1}. ${stopName}</strong>
+              <span class="map-popup-date" style="margin-bottom:0;">${stopTime}</span>
+            </div>`
+          );
+        sMarker._stopData = st;
+        sMarker._stopIdx = sidx;
+        mapDayStopMarkers.push(sMarker);
       }
     });
 
-    const isLight = theme === 'light';
-    const tileUrl = isLight ?
-      'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png' :
-      'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png';
+    if (loc.path && loc.path.length > 1) {
+      loc.path.forEach(pt => bounds.push(pt));
+      const dayPolyline = L.polyline(loc.path, {
+        color: '#ec4899',
+        weight: 4.5,
+        opacity: 0.95,
+        className: 'journey-polyline'
+      }).addTo(memoryMap);
+      mapPathPolylines.push(dayPolyline);
+    }
 
-    const iframeHtml = `
-      <!DOCTYPE html>
-      <html>
-      <head>
-        <meta charset="utf-8" />
-        <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-        <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-        <style>
-          body, html { margin:0; padding:0; width:100%; height:100%; background:${isLight ? '#f8f5ff' : '#0a0614'}; overflow:hidden; font-family:system-ui, -apple-system, sans-serif; }
-          #map { width:100%; height:100%; }
-          
-          /* High Performance Static Modern Pins */
-          .custom-pin-container {
-            position: relative;
-            width: 38px;
-            height: 48px;
-            cursor: pointer;
-            transition: transform 0.15s ease;
-            will-change: transform;
-          }
-          
-          .custom-pin-container:hover, .custom-pin-container.active-pin {
-            transform: scale(1.2) translateY(-4px);
-            z-index: 1000 !important;
-          }
-          
-          .pin-pulse {
-            position: absolute;
-            bottom: 0px;
-            left: 50%;
-            transform: translateX(-50%);
-            width: 12px;
-            height: 5px;
-            background: rgba(168, 85, 247, 0.4);
-            border-radius: 50%;
-          }
+    if (bounds.length > 0) {
+      memoryMap.fitBounds(bounds, { padding: [55, 55], maxZoom: 15 });
+    }
+    if (mapStatusText) {
+      const stopCount = stops.length || 1;
+      mapStatusText.textContent = `📅 ${dayIdx + 1}. ${loc.title} (${stopCount} ${stopCount === 1 ? 'stop' : 'stops'})`;
+    }
 
-          .pin-teardrop {
-            width: 34px;
-            height: 34px;
-            border-radius: 50% 50% 50% 0;
-            background: linear-gradient(135deg, #a855f7 0%, #ec4899 100%);
-            transform: rotate(-45deg);
-            box-shadow: 0 4px 12px rgba(236, 72, 153, 0.4), 0 2px 4px rgba(0,0,0,0.3);
-            border: 2px solid #ffffff;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            position: absolute;
-            top: 2px;
-            left: 2px;
-          }
-          
-          .pin-inner-number {
-            width: 20px;
-            height: 20px;
-            border-radius: 50%;
-            background: #ffffff;
-            color: #7c3aed;
-            font-size: 11px;
-            font-weight: 900;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            box-shadow: 0 0 4px rgba(255, 255, 255, 0.8);
-            transform: rotate(45deg);
-            font-family: inherit;
-            line-height: 1;
-          }
+    if (autoPlay) {
+      mapPlayTimer = setTimeout(() => {
+        startMapJourney();
+      }, 400);
+    }
+  }
 
-          /* Intermediate day stop numbered badge */
-          .stop-dot-number {
-            width: 18px;
-            height: 18px;
-            background: linear-gradient(135deg, #ec4899, #a855f7);
-            border: 1.5px solid #ffffff;
-            border-radius: 50%;
-            box-shadow: 0 2px 6px rgba(236, 72, 153, 0.6);
-            cursor: pointer;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            color: #ffffff;
-            font-size: 9px;
-            font-weight: 800;
-            transition: transform 0.15s ease;
-            line-height: 1;
-          }
-          .stop-dot-number:hover {
-            transform: scale(1.25);
-          }
+  function stepMapJourney() {
+    if (!memoryMap) return;
+    const targetList = mapCurrentMode === 'all' ? mapMarkers : (mapDayStopMarkers.length > 0 ? mapDayStopMarkers : mapMarkers);
 
-          /* Traveling Car Icon (Lightweight Static Shadow) */
-          .traveling-avatar {
-            width: 28px;
-            height: 28px;
-            background: #ec4899;
-            border: 2px solid #ffffff;
-            border-radius: 50%;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            box-shadow: 0 4px 14px rgba(236, 72, 153, 0.75);
-            color: #fff;
-            font-size: 13px;
-          }
-          
-          .leaflet-popup-content-wrapper {
-            background: ${isLight ? 'rgba(255,255,255,0.96)' : 'rgba(18, 9, 36, 0.94)'};
-            color: ${isLight ? '#1e1b4b' : '#f1f5f9'};
-            border-radius: 16px;
-            border: 1px solid rgba(168, 85, 247, 0.35);
-            box-shadow: 0 8px 24px rgba(0,0,0,0.4);
-            padding: 2px;
-            max-width: min(260px, 80vw);
-          }
-          .leaflet-popup-content {
-            margin: 8px;
-            line-height: 1.3;
-          }
-          .leaflet-popup-tip { background: ${isLight ? '#fff' : 'rgba(18, 9, 36, 0.94)'}; }
-
-          /* Floating Glass Journey Control Bar */
-          .journey-panel {
-            position: absolute;
-            bottom: 12px;
-            left: 50%;
-            transform: translateX(-50%);
-            z-index: 1000;
-            background: ${isLight ? 'rgba(255, 255, 255, 0.95)' : 'rgba(15, 10, 28, 0.94)'};
-            border: 1px solid ${isLight ? 'rgba(168, 85, 247, 0.25)' : 'rgba(168, 85, 247, 0.35)'};
-            border-radius: 999px;
-            padding: 3px 8px;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            gap: 5px;
-            box-shadow: 0 8px 24px rgba(0,0,0,0.45);
-            max-width: calc(100vw - 16px);
-            width: max-content;
-            box-sizing: border-box;
-          }
-
-          .j-btn {
-            background: ${isLight ? 'rgba(168, 85, 247, 0.12)' : 'rgba(255, 255, 255, 0.08)'};
-            border: 1px solid rgba(168, 85, 247, 0.3);
-            color: ${isLight ? '#6b21a8' : '#ffffff'};
-            border-radius: 999px;
-            padding: 3px 8px;
-            font-size: 11px;
-            font-weight: 700;
-            cursor: pointer;
-            display: inline-flex;
-            align-items: center;
-            gap: 3px;
-            transition: all 0.15s ease;
-            white-space: nowrap;
-            height: 28px;
-            box-sizing: border-box;
-            line-height: 1;
-          }
-
-          .j-btn:hover {
-            background: linear-gradient(135deg, #ec4899, #a855f7);
-            border-color: transparent;
-            color: #fff;
-          }
-
-          .j-btn.active {
-            background: linear-gradient(135deg, #ec4899, #a855f7);
-            border-color: transparent;
-            color: #fff;
-          }
-
-          .j-status-text {
-            font-size: 11px;
-            font-weight: 600;
-            color: ${isLight ? '#4c1d95' : '#e9d5ff'};
-            white-space: nowrap;
-            overflow: hidden;
-            text-overflow: ellipsis;
-            max-width: 135px;
-            padding: 0 3px;
-          }
-
-          @media (max-width: 480px) {
-            .journey-panel {
-              padding: 2px 6px;
-              gap: 4px;
-              bottom: 8px;
-              max-width: calc(100vw - 12px);
+    if (!mapIsPlaying || mapPlayIndex >= targetList.length) {
+      stopMapJourney();
+      if (mapPlayIndex >= targetList.length && targetList.length > 0) {
+        if (mapCurrentMode === 'day') {
+          if (mapStatusText) mapStatusText.textContent = '✨ Day Route Complete! Returning...';
+          if (mapPlayLabel) mapPlayLabel.textContent = 'Replay';
+          if (mapPlayIcon) mapPlayIcon.textContent = '🔁';
+          mapAutoReturnTimer = setTimeout(() => {
+            if (!mapIsPlaying && mapCurrentMode === 'day') {
+              renderAllTripsView();
             }
-            .j-btn {
-              padding: 2px 6px;
-              font-size: 10px;
-              height: 25px;
+          }, 2200);
+        } else {
+          if (mapStatusText) mapStatusText.textContent = '✨ All Adventures Completed!';
+          if (mapPlayLabel) mapPlayLabel.textContent = 'Replay';
+          if (mapPlayIcon) mapPlayIcon.textContent = '🔁';
+        }
+      }
+      return;
+    }
+
+    const marker = targetList[mapPlayIndex];
+    const latLng = marker.getLatLng();
+
+    if (mapCurrentMode === 'all') {
+      const loc = marker._locData;
+      if (mapStatusText) mapStatusText.textContent = `📍 (${mapPlayIndex + 1}/${targetList.length}) ${loc.title} • ${loc.date}`;
+    } else {
+      const loc = mapLocations[mapSelectedDayIndex];
+      const stopObj = marker._stopData;
+      const stopName = (stopObj && stopObj.name) ? stopObj.name : `Stop ${mapPlayIndex + 1}`;
+      const stopTime = (stopObj && stopObj.time) ? stopObj.time : loc.date;
+      if (mapStatusText) mapStatusText.textContent = `📍 ${mapPlayIndex + 1}. ${stopName} (${stopTime})`;
+    }
+
+    if (!mapMovingMarker) {
+      mapMovingMarker = L.marker([latLng.lat, latLng.lng], { icon: createTravelerIcon(), zIndexOffset: 2000 }).addTo(memoryMap);
+    } else {
+      mapMovingMarker.setLatLng([latLng.lat, latLng.lng]);
+    }
+
+    const flyDuration = 1.5 / mapSpeedMultiplier;
+    memoryMap.flyTo([latLng.lat, latLng.lng], Math.max(memoryMap.getZoom(), mapCurrentMode === 'all' ? 13 : 15), {
+      animate: true,
+      duration: flyDuration
+    });
+
+    mapFlyTimer = setTimeout(() => {
+      if (!mapIsPlaying) return;
+      marker.openPopup();
+      mapPlayIndex++;
+      mapPlayTimer = setTimeout(stepMapJourney, 2000 / mapSpeedMultiplier);
+    }, flyDuration * 1000);
+  }
+
+  function startMapJourney() {
+    const targetList = mapCurrentMode === 'all' ? mapMarkers : (mapDayStopMarkers.length > 0 ? mapDayStopMarkers : mapMarkers);
+    if (targetList.length === 0) return;
+    if (mapPlayIndex >= targetList.length) mapPlayIndex = 0;
+    clearAllMapTimers();
+    mapIsPlaying = true;
+    if (mapPlayIcon) mapPlayIcon.textContent = '⏸';
+    if (mapPlayLabel) mapPlayLabel.textContent = 'Pause';
+    if (mapPlayBtn) mapPlayBtn.classList.add('active');
+    stepMapJourney();
+  }
+
+  function buildMapLocations() {
+    const sortedTrips = [...trips].sort((a, b) => parseDateToTimestamp(a.date) - parseDateToTimestamp(b.date));
+    return sortedTrips
+      .filter(trip => trip.location && Array.isArray(trip.location) && trip.location.length === 2)
+      .map(trip => ({
+        id: trip.id,
+        title: trip.title,
+        date: trip.date,
+        lat: Number(trip.location[0]),
+        lng: Number(trip.location[1]),
+        image: trip.image_path || '',
+        count: trip.images ? trip.images.length : 0,
+        stops: trip.timeline_stops || [],
+        cleanStops: collapseGenericStops(trip.timeline_stops || []),
+        path: trip.timeline_path || [],
+        trip: trip
+      }));
+  }
+
+  function renderMap(forceRebuild = false) {
+    const mapContainer = document.getElementById('memoryMap');
+    if (!mapContainer || typeof L === 'undefined') return;
+
+    mapLocations = buildMapLocations();
+
+    if (!mapInitialized) {
+      memoryMap = L.map(mapContainer, {
+        center: [-6.2088, 106.8456],
+        zoom: 11,
+        zoomControl: false,
+        preferCanvas: true
+      });
+      L.control.zoom({ position: 'topright' }).addTo(memoryMap);
+      updateMapTheme();
+
+      // Delegate popup action buttons cleanly without inline onclick escaping
+      memoryMap.on('popupopen', (e) => {
+        const popupEl = e.popup.getElement();
+        if (!popupEl) return;
+        popupEl.querySelectorAll('[data-map-action]').forEach((btn) => {
+          btn.onclick = (ev) => {
+            ev.stopPropagation();
+            const action = btn.dataset.mapAction;
+            const dayIndex = parseInt(btn.dataset.dayIndex, 10);
+            if (isNaN(dayIndex)) return;
+            if (action === 'play-day') {
+              renderDayRouteView(dayIndex, true);
+            } else if (action === 'open-photos' && mapLocations[dayIndex]) {
+              openGalleryModal(mapLocations[dayIndex].trip);
             }
-            .j-status-text {
-              font-size: 10px;
-              max-width: 100px;
-            }
-          }
-        </style>
-      </head>
-      <body>
-        <div id="map"></div>
-
-        <!-- Floating Glassmorphic Journey Visualizer Controls -->
-        <div class="journey-panel">
-          <!-- Back to All Trips Button (visible during Day mode) -->
-          <button id="backAllBtn" class="j-btn" style="display: none; background: rgba(168,85,247,0.25);" title="Return to All Adventures Overview">
-            ⬅️ All Trips
-          </button>
-
-          <!-- Play Button -->
-          <button id="playJourneyBtn" class="j-btn" title="Play animated adventure route">
-            <span id="playIcon">▶</span> <span id="playLabel">Play</span>
-          </button>
-          
-          <button id="speedBtn" class="j-btn" title="Toggle animation speed">1x</button>
-
-          <span id="journeyStatus" class="j-status-text">📍 ${points.length} Adventures</span>
-        </div>
-
-        <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-        <script>
-          var map = L.map('map', { center: [-6.2088, 106.8456], zoom: 11, zoomControl: false, preferCanvas: true });
-          L.control.zoom({ position: 'topright' }).addTo(map);
-          L.tileLayer('${tileUrl}', { attribution: '&copy; OpenStreetMap &copy; CARTO', maxZoom: 19 }).addTo(map);
-          
-          var locations = ${JSON.stringify(points)};
-          var currentMode = 'all'; // 'all' | 'day'
-          var selectedDayIndex = 0;
-
-          var markers = [];
-          var dayStopMarkers = [];
-          var pathPolylines = [];
-          var movingMarker = null;
-          var showRoutes = true;
-
-          function createNumberedPin(num) {
-            return L.divIcon({
-              className: 'leaflet-custom-marker',
-              html: '<div class="custom-pin-container">' +
-                      '<div class="pin-pulse"></div>' +
-                      '<div class="pin-teardrop">' +
-                        '<div class="pin-inner-number">' + num + '</div>' +
-                      '</div>' +
-                    '</div>',
-              iconSize: [38, 48],
-              iconAnchor: [19, 44],
-              popupAnchor: [0, -42]
-            });
-          }
-
-          function createStopIcon(sidx) {
-            return L.divIcon({
-              className: 'stop-numbered-marker',
-              html: '<div class="stop-dot-number">' + (sidx + 1) + '</div>',
-              iconSize: [20, 20],
-              iconAnchor: [10, 10],
-              popupAnchor: [0, -10]
-            });
-          }
-
-          var travelerIcon = L.divIcon({
-            className: 'traveler-marker',
-            html: '<div class="traveling-avatar">🚘</div>',
-            iconSize: [28, 28],
-            iconAnchor: [14, 14]
-          });
-
-          function clearLayers() {
-            markers.forEach(function(m) { map.removeLayer(m); });
-            dayStopMarkers.forEach(function(m) { map.removeLayer(m); });
-            pathPolylines.forEach(function(p) { map.removeLayer(p); });
-            markers = [];
-            dayStopMarkers = [];
-            pathPolylines = [];
-            if (movingMarker) { map.removeLayer(movingMarker); movingMarker = null; }
-          }
-
-          var backAllBtn = document.getElementById('backAllBtn');
-          var playBtn = document.getElementById('playJourneyBtn');
-          var playIcon = document.getElementById('playIcon');
-          var playLabel = document.getElementById('playLabel');
-          var speedBtn = document.getElementById('speedBtn');
-          var toggleRoutesBtn = document.getElementById('toggleRoutesBtn');
-          var statusText = document.getElementById('journeyStatus');
-
-          function resetPlayButton() {
-            isPlaying = false;
-            if (playTimer) clearTimeout(playTimer);
-            playIcon.textContent = '▶';
-            playLabel.textContent = 'Play';
-            playBtn.classList.remove('active');
-          }
-
-          // 1. Render Mode: ALL TRIPS OVERVIEW (Default - Clean Pins Only, No Connecting Lines)
-          function renderAllTripsView() {
-            if (isPlaying) stopJourney();
-            currentMode = 'all';
-            clearLayers();
-            resetPlayButton();
-            backAllBtn.style.display = 'none';
-
-            var bounds = [];
-
-            locations.forEach(function(loc, index) {
-              if (loc.lat && loc.lng) {
-                var latlng = [loc.lat, loc.lng];
-                bounds.push(latlng);
-
-                var cleanImg = loc.image ? (loc.image.startsWith('http') ? loc.image : loc.image.replace(/^\\/+/, '')) : '';
-                var isVid = cleanImg.toLowerCase().endsWith('.mp4') || cleanImg.toLowerCase().endsWith('.webm');
-                var mediaHtml = '';
-                if (cleanImg) {
-                  if (isVid) {
-                    mediaHtml = '<video src="' + cleanImg + '" autoplay loop muted playsinline style="width:100%; height:105px; object-fit:cover; border-radius:10px; margin-bottom:8px; box-shadow:0 4px 12px rgba(0,0,0,0.3);"></video>';
-                  } else {
-                    mediaHtml = '<img src="' + cleanImg + '" style="width:100%; height:105px; object-fit:cover; border-radius:10px; margin-bottom:8px; box-shadow:0 4px 12px rgba(0,0,0,0.3);" onerror="this.style.display=\\'none\\'" />';
-                  }
-                }
-                var stopsCount = (loc.stops && loc.stops.length > 0) ? loc.stops.length : 1;
-
-                var popupContent = '<div style="text-align:center; padding:4px; min-width:190px;">' +
-                  mediaHtml +
-                  '<strong style="font-size:13px; font-weight:700; display:block; margin-bottom:4px; color:${isLight ? '#1e1b4b' : '#ffffff'};">' + (index + 1) + '. ' + loc.title + '</strong>' +
-                  '<span style="font-size:11px; color:#c084fc; font-weight:600; background:rgba(168,85,247,0.18); border:1px solid rgba(168,85,247,0.3); padding:2px 10px; border-radius:999px; display:inline-block; margin-bottom:6px;">' + loc.date + '</span>' +
-                  '<div style="font-size:11px; color:${isLight ? '#64748b' : '#94a3b8'}; font-weight:500;">' + (loc.count ? loc.count + ' memories captured 📸' : 'Visited Spot 📍') + '</div>' +
-                  '<button onclick="window.playDayFromPopup(' + index + ')" style="margin-top:8px; background:linear-gradient(135deg,#ec4899,#a855f7); color:#fff; border:none; border-radius:999px; padding:5px 12px; font-size:11px; font-weight:700; cursor:pointer; box-shadow:0 4px 12px rgba(236,72,153,0.4);">▶ Play Day Route (' + stopsCount + ' stops)</button>' +
-                '</div>';
-
-                var marker = L.marker(latlng, { icon: createNumberedPin(index + 1) }).addTo(map).bindPopup(popupContent, { maxWidth: 260 });
-                marker._locData = loc;
-                marker._index = index;
-                markers.push(marker);
-              }
-            });
-
-            if (bounds.length > 0) map.fitBounds(bounds, { padding: [60, 60], maxZoom: 14 });
-            statusText.textContent = '📍 ' + locations.length + ' Adventures';
-          }
-
-          // 2. Render Mode: DETAILED DAY ROUTE (Isolated single date with Named Stops & Real Road Lines)
-          function renderDayRouteView(dayIdx, autoPlay = false) {
-            if (isPlaying) stopJourney();
-            currentMode = 'day';
-            selectedDayIndex = dayIdx;
-            clearLayers();
-            resetPlayButton();
-            backAllBtn.style.display = 'inline-flex';
-
-            var loc = locations[dayIdx];
-            if (!loc) return;
-
-            var bounds = [];
-
-            // Main Destination Pin
-            if (loc.lat && loc.lng) {
-              bounds.push([loc.lat, loc.lng]);
-              var cleanImg = loc.image ? (loc.image.startsWith('http') ? loc.image : loc.image.replace(/^\\/+/, '')) : '';
-              var isVid = cleanImg.toLowerCase().endsWith('.mp4') || cleanImg.toLowerCase().endsWith('.webm');
-              var mediaHtml = '';
-              if (cleanImg) {
-                if (isVid) {
-                  mediaHtml = '<video src="' + cleanImg + '" autoplay loop muted playsinline style="width:100%; height:105px; object-fit:cover; border-radius:10px; margin-bottom:8px; box-shadow:0 4px 12px rgba(0,0,0,0.3);"></video>';
-                } else {
-                  mediaHtml = '<img src="' + cleanImg + '" style="width:100%; height:105px; object-fit:cover; border-radius:10px; margin-bottom:8px; box-shadow:0 4px 12px rgba(0,0,0,0.3);" onerror="this.style.display=\\'none\\'" />';
-                }
-              }
-
-              var popupContent = '<div style="text-align:center; padding:4px; min-width:190px;">' +
-                mediaHtml +
-                '<strong style="font-size:13px; font-weight:700; display:block; margin-bottom:4px; color:${isLight ? '#1e1b4b' : '#ffffff'};">' + (dayIdx + 1) + '. ' + loc.title + '</strong>' +
-                '<span style="font-size:11px; color:#c084fc; font-weight:600; background:rgba(168,85,247,0.18); border:1px solid rgba(168,85,247,0.3); padding:2px 10px; border-radius:999px; display:inline-block; margin-bottom:6px;">' + loc.date + '</span>' +
-                '<div style="font-size:11px; color:${isLight ? '#64748b' : '#94a3b8'}; font-weight:500;">' + (loc.count ? loc.count + ' memories captured 📸' : 'Main Destination 📍') + '</div>' +
-              '</div>';
-
-              var marker = L.marker([loc.lat, loc.lng], { icon: createNumberedPin(dayIdx + 1) }).addTo(map).bindPopup(popupContent, { maxWidth: 260 });
-              marker._locData = loc;
-              markers.push(marker);
-            }
-
-            // Intermediate Visited Stops for that Day
-            if (loc.stops && loc.stops.length > 0) {
-              loc.stops.forEach(function(st, sidx) {
-                if (st.coords) {
-                  bounds.push(st.coords);
-                  var stopName = st.name || ('Stop #' + (sidx + 1));
-                  var sMarker = L.marker(st.coords, { icon: createStopIcon(sidx) }).addTo(map).bindPopup(
-                    '<div style="font-size:12px; text-align:center; padding:4px; min-width:140px;">' +
-                      '<strong style="color:${isLight ? '#1e1b4b' : '#fff'}; display:block; font-size:12px; margin-bottom:3px;">' + (sidx + 1) + '. ' + stopName + '</strong>' +
-                      '<span style="color:#c084fc; font-weight:600; font-size:11px; background:rgba(168,85,247,0.15); border:1px solid rgba(168,85,247,0.25); padding:1px 8px; border-radius:999px; display:inline-block;">' + (st.time || loc.date) + '</span>' +
-                    '</div>'
-                  );
-                  sMarker._stopData = st;
-                  sMarker._stopIdx = sidx;
-                  dayStopMarkers.push(sMarker);
-                }
-              });
-            }
-
-            // Draw this Day's Exact Real Road GPS Path
-            if (showRoutes && loc.path && loc.path.length > 1) {
-              loc.path.forEach(function(pt) { bounds.push(pt); });
-              var dayPolyline = L.polyline(loc.path, {
-                color: '#ec4899',
-                weight: 4.5,
-                opacity: 0.95,
-                className: 'journey-polyline'
-              }).addTo(map);
-              pathPolylines.push(dayPolyline);
-            }
-
-            if (bounds.length > 0) map.fitBounds(bounds, { padding: [60, 60], maxZoom: 15 });
-            statusText.textContent = '📅 ' + (dayIdx + 1) + '. ' + loc.title + ' (' + (loc.stops ? loc.stops.length : 1) + ' stops)';
-
-            if (autoPlay) {
-              setTimeout(function() {
-                startJourney();
-              }, 400);
-            }
-          }
-
-          // Initial Render (Always All Trips by default)
-          renderAllTripsView();
-
-          backAllBtn.addEventListener('click', function() {
-            renderAllTripsView();
-          });
-
-          window.playDayFromPopup = function(idx) {
-            renderDayRouteView(idx, true);
           };
+        });
+      });
 
-          // Playback Engine
-          var isPlaying = false;
-          var playIndex = 0;
-          var speedMultiplier = 1;
-          var playTimer = null;
+      mapInitialized = true;
+      renderAllTripsView();
+    } else if (forceRebuild) {
+      if (mapCurrentMode === 'day' && mapLocations[mapSelectedDayIndex]) {
+        renderDayRouteView(mapSelectedDayIndex, false);
+      } else {
+        renderAllTripsView();
+      }
+    }
 
-          function stepJourney() {
-            var targetList = currentMode === 'all' ? markers : (dayStopMarkers.length > 0 ? dayStopMarkers : markers);
-            
-            if (!isPlaying || playIndex >= targetList.length) {
-              stopJourney();
-              if (playIndex >= targetList.length) {
-                if (currentMode === 'day') {
-                  statusText.textContent = '✨ Day Route Complete! Returning to All Trips...';
-                  playLabel.textContent = 'Replay';
-                  playIcon.textContent = '🔁';
-                  setTimeout(function() {
-                    if (!isPlaying && currentMode === 'day') {
-                      renderAllTripsView();
-                    }
-                  }, 2200);
-                } else {
-                  statusText.textContent = '✨ All Adventures Completed!';
-                  playLabel.textContent = 'Replay';
-                  playIcon.textContent = '🔁';
-                }
-              }
-              return;
-            }
+    setTimeout(() => {
+      if (memoryMap) memoryMap.invalidateSize();
+    }, 60);
+  }
 
-            var marker = targetList[playIndex];
-            var latLng = marker.getLatLng();
-            
-            if (currentMode === 'all') {
-              var loc = marker._locData;
-              statusText.textContent = '📍 (' + (playIndex + 1) + '/' + targetList.length + ') ' + loc.title + ' • ' + loc.date;
-            } else {
-              var loc = locations[selectedDayIndex];
-              var stopObj = marker._stopData;
-              var stopName = (stopObj && stopObj.name) ? stopObj.name : ('Stop ' + (playIndex + 1));
-              statusText.textContent = '📍 ' + (playIndex + 1) + '. ' + stopName + ' (' + ((stopObj && stopObj.time) ? stopObj.time : loc.date) + ')';
-            }
-
-            // Move traveling avatar
-            if (!movingMarker) {
-              movingMarker = L.marker([latLng.lat, latLng.lng], { icon: travelerIcon, zIndexOffset: 2000 }).addTo(map);
-            } else {
-              movingMarker.setLatLng([latLng.lat, latLng.lng]);
-            }
-
-            // Fly camera smoothly to location
-            var flyDuration = 1.5 / speedMultiplier;
-            map.flyTo([latLng.lat, latLng.lng], Math.max(map.getZoom(), currentMode === 'all' ? 13 : 15), {
-              animate: true,
-              duration: flyDuration
-            });
-
-            setTimeout(function() {
-              if (isPlaying) {
-                marker.openPopup();
-                playIndex++;
-                playTimer = setTimeout(stepJourney, (2000 / speedMultiplier));
-              }
-            }, (flyDuration * 1000));
-          }
-
-          function startJourney() {
-            var targetList = currentMode === 'all' ? markers : (dayStopMarkers.length > 0 ? dayStopMarkers : markers);
-            if (targetList.length === 0) return;
-            if (playIndex >= targetList.length) playIndex = 0;
-            isPlaying = true;
-            playIcon.textContent = '⏸';
-            playLabel.textContent = 'Pause';
-            playBtn.classList.add('active');
-            stepJourney();
-          }
-
-          function stopJourney() {
-            isPlaying = false;
-            if (playTimer) clearTimeout(playTimer);
-            if (playIndex >= (currentMode === 'all' ? markers.length : (dayStopMarkers.length || markers.length))) {
-              playIcon.textContent = '🔁';
-              playLabel.textContent = 'Replay';
-            } else {
-              playIcon.textContent = '▶';
-              playLabel.textContent = 'Play';
-            }
-            playBtn.classList.remove('active');
-          }
-
-          playBtn.addEventListener('click', function() {
-            if (isPlaying) {
-              stopJourney();
-            } else {
-              startJourney();
-            }
-          });
-
-          // Speed toggle
-          var speeds = [1, 2, 4];
-          var speedIdx = 0;
-          speedBtn.addEventListener('click', function() {
-            speedIdx = (speedIdx + 1) % speeds.length;
-            speedMultiplier = speeds[speedIdx];
-            speedBtn.textContent = speedMultiplier + 'x';
-          });
-        </script>
-      </body>
-      </html>
-    `;
-    iframe.srcdoc = iframeHtml;
+  if (mapBackAllBtn) {
+    mapBackAllBtn.addEventListener('click', () => renderAllTripsView());
+  }
+  if (mapPlayBtn) {
+    mapPlayBtn.addEventListener('click', () => {
+      if (mapIsPlaying) {
+        stopMapJourney();
+      } else {
+        startMapJourney();
+      }
+    });
+  }
+  if (mapSpeedBtn) {
+    const mapSpeeds = [1, 2, 4];
+    let mapSpeedIdx = 0;
+    mapSpeedBtn.addEventListener('click', () => {
+      mapSpeedIdx = (mapSpeedIdx + 1) % mapSpeeds.length;
+      mapSpeedMultiplier = mapSpeeds[mapSpeedIdx];
+      mapSpeedBtn.textContent = `${mapSpeedMultiplier}x`;
+    });
   }
 
   // 7. Google Keep Style Pure Interactive Checklist
@@ -1355,7 +1316,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     row.innerHTML = `
       <input type="checkbox" class="keep-checkbox" ${isCompleted ? 'checked' : ''} aria-label="Toggle task" />
-      <input type="text" class="keep-input-text ${isCompleted ? 'completed' : ''}" value="${plan.idea.replace(/"/g, '&quot;')}" placeholder="List item" />
+      <input type="text" class="keep-input-text ${isCompleted ? 'completed' : ''}" placeholder="List item" />
       <button class="keep-delete-btn" title="Delete item">
         <i data-lucide="x" style="width: 14px; height: 14px;"></i>
       </button>
@@ -1364,6 +1325,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const checkbox = row.querySelector('.keep-checkbox');
     const input = row.querySelector('.keep-input-text');
     const deleteBtn = row.querySelector('.keep-delete-btn');
+    input.value = plan.idea || '';
 
     // Checkbox toggle
     checkbox.addEventListener('change', () => {
@@ -1612,17 +1574,20 @@ document.addEventListener('DOMContentLoaded', () => {
 
     galleryModalGrid.innerHTML = '';
     const images = trip.images || [];
+    const galleryMediaList = images.map(img => {
+      const u = typeof img === 'string' ? img : img.url;
+      const th = typeof img === 'object' && img.thumb_url ? img.thumb_url : u;
+      const isVid = isVideoMedia(img);
+      return { url: u, thumbUrl: th, type: isVid ? 'video' : 'image', isVideo: isVid, trip: trip };
+    });
 
-    images.forEach(img => {
+    images.forEach((img, idx) => {
       const url = typeof img === 'string' ? img : img.url;
       const thumb = typeof img === 'object' && img.thumb_url ? img.thumb_url : url;
-      const isVideo = (typeof img === 'object' && img.type === 'video') || url.toLowerCase().endsWith('.mp4') || url.toLowerCase().endsWith('.mov');
+      const isVideo = isVideoMedia(img);
       const cleanUrl = resolveUrl(url);
       const gdriveId = extractGDriveId(url);
-      let cleanThumb = resolveUrl(thumb);
-      if (cleanThumb.toLowerCase().endsWith('.mp4') || cleanThumb.toLowerCase().endsWith('.mov')) {
-        if (gdriveId) cleanThumb = `gdrive_cache/${gdriveId}_thumb.jpg`;
-      }
+      const cleanThumb = getMediaThumbUrl(url, thumb);
       const fallbackThumb = gdriveId ? `https://drive.google.com/thumbnail?id=${gdriveId}&sz=w800` : getFullHDUrl(url);
       const dateTaken = typeof img === 'object' ? (img.date_taken || '') : '';
       const isFav = favorites.includes(url) || favorites.includes(cleanUrl);
@@ -1659,7 +1624,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
       item.addEventListener('click', (e) => {
         if (!e.target.closest('.heart-fav-btn') && !e.target.closest('.set-cover-btn')) {
-          openLightbox(url, isVideo ? 'video' : 'image', thumb);
+          openLightbox(url, isVideo ? 'video' : 'image', thumb, trip, galleryMediaList, idx);
         }
       });
 
@@ -1697,8 +1662,13 @@ document.addEventListener('DOMContentLoaded', () => {
     if (window.lucide) window.lucide.createIcons();
   }
 
+  function closeGallery() {
+    if (galleryModal) galleryModal.classList.remove('open');
+    currentEditingTrip = null;
+  }
+
   if (closeGalleryModal) {
-    closeGalleryModal.addEventListener('click', () => galleryModal.classList.remove('open'));
+    closeGalleryModal.addEventListener('click', closeGallery);
   }
 
   // 10. Fullscreen Full HD Lightbox with Interactive Zoom, Pan & Rotate
@@ -1706,11 +1676,18 @@ document.addEventListener('DOMContentLoaded', () => {
   const closeLightboxModal = document.getElementById('closeLightboxModal');
   const lightboxMediaBox = document.getElementById('lightboxMediaBox');
   const lightboxViewport = document.getElementById('lightboxViewport');
+  const lightboxImageTools = document.getElementById('lightboxImageTools');
+  const lightboxPrevBtn = document.getElementById('lightboxPrevBtn');
+  const lightboxNextBtn = document.getElementById('lightboxNextBtn');
   const lightboxZoomInBtn = document.getElementById('lightboxZoomInBtn');
   const lightboxZoomOutBtn = document.getElementById('lightboxZoomOutBtn');
   const lightboxResetBtn = document.getElementById('lightboxResetBtn');
   const lightboxRotateBtn = document.getElementById('lightboxRotateBtn');
   const lightboxZoomBadge = document.getElementById('lightboxZoomBadge');
+
+  let currentLightboxTrip = null;
+  let currentLightboxList = [];
+  let currentLightboxIndex = -1;
 
   let currentZoom = 1.0;
   let panX = 0;
@@ -1789,17 +1766,19 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  // Mouse Wheel Zoom
+  // Mouse Wheel Zoom (images only)
   if (lightboxViewport) {
     lightboxViewport.addEventListener('wheel', (e) => {
+      if (currentLightboxData.type === 'video') return;
       e.preventDefault();
       const zoomDelta = e.deltaY < 0 ? 0.25 : -0.25;
       setZoom(currentZoom + zoomDelta, e.clientX, e.clientY);
     }, { passive: false });
 
-    // Mouse Drag / Pan
+    // Mouse Drag / Pan (images only)
     lightboxViewport.addEventListener('mousedown', (e) => {
-      if (e.target.closest('.lightbox-top-bar')) return;
+      if (currentLightboxData.type === 'video') return;
+      if (e.target.closest('.lightbox-top-bar') || e.target.closest('.lightbox-nav-btn')) return;
       isPanning = true;
       lightboxViewport.classList.add('is-panning');
       panStartX = e.clientX - panX;
@@ -1822,7 +1801,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Double click to toggle zoom (1x <-> 2.2x)
     lightboxViewport.addEventListener('dblclick', (e) => {
-      if (e.target.closest('.lightbox-top-bar')) return;
+      if (currentLightboxData.type === 'video') return;
+      if (e.target.closest('.lightbox-top-bar') || e.target.closest('.lightbox-nav-btn')) return;
       if (currentZoom > 1.1) {
         resetZoom();
       } else {
@@ -1874,13 +1854,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function updateLightboxCoverBtnState(activeUrl) {
     if (!lightboxSetCoverBtn) return;
-    if (!currentEditingTrip) {
+    const ownerTrip = currentLightboxTrip || currentEditingTrip;
+    if (!ownerTrip) {
       lightboxSetCoverBtn.style.display = 'none';
       return;
     }
     lightboxSetCoverBtn.style.display = 'inline-flex';
     const targetUrl = activeUrl || currentLightboxData.url;
-    const isCover = isTripCover(currentEditingTrip, targetUrl, currentLightboxData.thumb);
+    const isCover = isTripCover(ownerTrip, targetUrl, currentLightboxData.thumb);
     if (isCover) {
       lightboxSetCoverBtn.classList.add('is-active');
       lightboxSetCoverBtn.innerHTML = `<i data-lucide="sparkles" style="width: 14px; height: 14px;"></i> <span>Cover Photo</span>`;
@@ -1894,16 +1875,65 @@ document.addEventListener('DOMContentLoaded', () => {
   if (lightboxSetCoverBtn) {
     lightboxSetCoverBtn.addEventListener('click', (e) => {
       e.stopPropagation();
-      if (!currentEditingTrip || !currentLightboxData.url) return;
+      const ownerTrip = currentLightboxTrip || currentEditingTrip;
+      if (!ownerTrip || !currentLightboxData.url) return;
       const target = (currentLightboxData.type === 'video') ? currentLightboxData.url : (currentLightboxData.thumb || currentLightboxData.url);
-      setTripCover(currentEditingTrip, target);
+      setTripCover(ownerTrip, target);
     });
   }
 
-  function openLightbox(url, type, thumb) {
+  function stepLightbox(delta) {
+    if (!currentLightboxList.length || currentLightboxIndex < 0) return;
+    const nextIdx = (currentLightboxIndex + delta + currentLightboxList.length) % currentLightboxList.length;
+    const nextItem = currentLightboxList[nextIdx];
+    if (!nextItem) return;
+    openLightbox(
+      nextItem.url,
+      nextItem.isVideo ? 'video' : 'image',
+      nextItem.thumbUrl || nextItem.url,
+      nextItem.trip || currentLightboxTrip,
+      currentLightboxList,
+      nextIdx
+    );
+  }
+
+  if (lightboxPrevBtn) {
+    lightboxPrevBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      stepLightbox(-1);
+    });
+  }
+
+  if (lightboxNextBtn) {
+    lightboxNextBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      stepLightbox(1);
+    });
+  }
+
+  function closeLightbox() {
+    if (lightboxModal) lightboxModal.classList.remove('open');
+    if (lightboxMediaBox) lightboxMediaBox.innerHTML = '';
+    currentLightboxTrip = null;
+    currentLightboxList = [];
+    currentLightboxIndex = -1;
+  }
+
+  function openLightbox(url, type, thumb, tripObj = null, mediaList = [], mediaIndex = -1) {
     if (!lightboxModal) return;
     resetZoom();
     currentLightboxData = { url, type, thumb: thumb || url };
+    currentLightboxTrip = tripObj || currentEditingTrip || null;
+    currentLightboxList = Array.isArray(mediaList) ? mediaList : [];
+    currentLightboxIndex = mediaIndex;
+
+    if (lightboxImageTools) {
+      lightboxImageTools.style.display = (type === 'video') ? 'none' : 'flex';
+    }
+    const showNav = currentLightboxList.length > 1 && currentLightboxIndex >= 0;
+    if (lightboxPrevBtn) lightboxPrevBtn.style.display = showNav ? 'flex' : 'none';
+    if (lightboxNextBtn) lightboxNextBtn.style.display = showNav ? 'flex' : 'none';
+
     const cleanUrl = resolveUrl(url);
     const gdriveId = extractGDriveId(url);
 
@@ -1939,28 +1969,30 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   if (closeLightboxModal) {
-    closeLightboxModal.addEventListener('click', () => {
-      lightboxModal.classList.remove('open');
-      lightboxMediaBox.innerHTML = '';
-    });
+    closeLightboxModal.addEventListener('click', closeLightbox);
   }
 
-  // Close modals on backdrop or ESC
+  // Close modals on backdrop or ESC, navigate lightbox with arrow keys
   window.addEventListener('click', (e) => {
-    if (e.target === galleryModal) galleryModal.classList.remove('open');
-    if (e.target === lightboxModal) {
-      lightboxModal.classList.remove('open');
-      lightboxMediaBox.innerHTML = '';
-    }
+    if (e.target === galleryModal) closeGallery();
+    if (e.target === lightboxModal) closeLightbox();
   });
 
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
-      if (lightboxModal) {
-        lightboxModal.classList.remove('open');
-        lightboxMediaBox.innerHTML = '';
+      if (lightboxModal && lightboxModal.classList.contains('open')) {
+        closeLightbox();
+      } else if (galleryModal && galleryModal.classList.contains('open')) {
+        closeGallery();
       }
-      if (galleryModal) galleryModal.classList.remove('open');
+    } else if (lightboxModal && lightboxModal.classList.contains('open')) {
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        stepLightbox(-1);
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        stepLightbox(1);
+      }
     }
   });
 
@@ -2070,7 +2102,7 @@ document.addEventListener('DOMContentLoaded', () => {
       document.documentElement.setAttribute('data-theme', theme);
       localStorage.setItem('wyn_theme', theme);
       updateThemeIcon(theme);
-      renderMap();
+      updateMapTheme();
     });
   }
 
